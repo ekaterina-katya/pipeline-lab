@@ -3,6 +3,8 @@ name: ci
 on:
   push:
     branches: [main]
+    tags:
+      - 'v*'
 
 permissions:
   contents: read
@@ -33,22 +35,32 @@ jobs:
 
       - uses: docker/setup-buildx-action@v3
 
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/ekaterina-katya/pipeline-lab
+          flavor: |
+            latest=auto
+          tags: |
+            type=sha
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+
       - name: Build image
         uses: docker/build-push-action@v6
         with:
           context: app
           load: true
           push: false
-          build-args: APP_VERSION=${{ github.sha }}
-          tags: |
-            ghcr.io/ekaterina-katya/pipeline-lab:${{ github.sha }}
-            ghcr.io/ekaterina-katya/pipeline-lab:latest
+          build-args: APP_VERSION=${{ github.ref_type == 'tag' && steps.meta.outputs.version || github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
-          image-ref: ghcr.io/ekaterina-katya/pipeline-lab:${{ github.sha }}
+          image-ref: ghcr.io/ekaterina-katya/pipeline-lab:${{ steps.meta.outputs.version }}
           severity: CRITICAL
           exit-code: "1"
       - name: Login to GHCR
@@ -59,6 +71,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push image
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          docker push ghcr.io/ekaterina-katya/pipeline-lab:${{ github.sha }}
-          docker push ghcr.io/ekaterina-katya/pipeline-lab:latest
+          while IFS= read -r tag; do
+            docker push "$tag"
+          done <<< "$TAGS"
