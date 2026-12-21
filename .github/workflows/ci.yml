@@ -79,3 +79,30 @@ jobs:
           while IFS= read -r tag; do
             docker push "$tag"
           done <<< "$TAGS"
+
+  smoke:
+    needs: docker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull and run image
+        run: |
+          IMAGE="ghcr.io/ekaterina-katya/pipeline-lab:sha-${GITHUB_SHA:0:7}"
+          docker pull "$IMAGE"
+          docker run -d -p 8000:8000 "$IMAGE"
+
+      - name: Check health
+        run: |
+          curl -fsS --retry 10 --retry-delay 2 --retry-connrefused http://localhost:8000/health
+
+      - name: Check version
+        env:
+          EXPECTED_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+        run: |
+          curl -fsS http://localhost:8000 | grep -F "${EXPECTED_VERSION#v}"
